@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Картамик</title>
+<meta name="theme-color" content="#2563eb">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+<style>
+  html, body { margin: 0; height: 100%; font-family: system-ui, sans-serif; }
+  #map { height: 100%; }
+  #info {
+    position: absolute; z-index: 1000; left: 10px; right: 10px;
+    top: calc(10px + env(safe-area-inset-top));
+    background: rgba(255,255,255,0.96); padding: 12px; border-radius: 12px;
+    box-shadow: 0 2px 12px rgba(0,0,0,0.18); font-size: 15px; line-height: 1.45;
+  }
+  #info b { font-size: 17px; }
+  button {
+    margin-top: 10px; padding: 10px 16px; border: 0; border-radius: 10px;
+    background: #2563eb; color: #fff; font-size: 15px; width: 100%;
+  }
+  button:active { background: #1d4ed8; }
+</style>
+</head>
+<body>
+
+<div id="info">
+  Нажми кнопку, чтобы показать, где ты 👇
+  <button onclick="findMe()">Найти меня</button>
+</div>
+
+<div id="map"></div>
+
+<script>
+  const map = L.map('map').setView([20, 0], 2);
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    maxZoom: 19,
+    attribution: '© OpenStreetMap'
+  }).addTo(map);
+
+  let marker = null;
+
+  function findMe() {
+    if (!navigator.geolocation) {
+      alert('Браузер не поддерживает геолокацию');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(onOk, onErr, {
+      enableHighAccuracy: true, timeout: 15000, maximumAge: 0
+    });
+  }
+
+  async function onOk(pos) {
+    const lat = pos.coords.latitude;
+    const lon = pos.coords.longitude;
+    map.setView([lat, lon], 14);
+
+    if (marker) marker.remove();
+    marker = L.marker([lat, lon]).addTo(map).bindPopup('Ты здесь 📍').openPopup();
+
+    let city = 'неизвестно';
+    try {
+      const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ru`;
+      const r = await fetch(url, { headers: { 'Accept': 'application/json' }});
+      const d = await r.json();
+      city = d.address.city || d.address.town || d.address.village
+          || d.address.county || d.address.state || 'неизвестно';
+    } catch(e) {}
+
+    document.getElementById('info').innerHTML =
+      `<b>📍 ${city}</b><br>Широта: ${lat.toFixed(5)}<br>Долгота: ${lon.toFixed(5)}<br>` +
+      `<button onclick="findMe()">Обновить</button>`;
+  }
+
+  function onErr(e) {
+    document.getElementById('info').innerHTML =
+      'Не получилось определить место 😔<br>Проверь разрешение геолокации.' +
+      `<button onclick="findMe()">Попробовать снова</button>`;
+  }
+
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('sw.js').catch(()=>{});
+    });
+  }
+</script>
+</body>
+</html>
