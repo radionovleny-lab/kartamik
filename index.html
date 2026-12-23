@@ -7,7 +7,6 @@
 <meta name="theme-color" content="#2563eb">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
 
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
@@ -18,22 +17,29 @@
   #info {
     position: absolute; z-index: 1000; left: 10px; right: 10px;
     top: calc(10px + env(safe-area-inset-top));
-    background: rgba(255,255,255,0.96); padding: 12px; border-radius: 12px;
+    background: rgba(255,255,255,0.97); padding: 12px; border-radius: 12px;
     box-shadow: 0 2px 12px rgba(0,0,0,0.18); font-size: 15px; line-height: 1.45;
   }
   #info b { font-size: 17px; }
   button {
-    margin-top: 10px; padding: 10px 16px; border: 0; border-radius: 10px;
-    background: #2563eb; color: #fff; font-size: 15px; width: 100%;
+    margin-top: 8px; padding: 10px 14px; border: 0; border-radius: 10px;
+    background: #2563eb; color: #fff; font-size: 14px; width: 100%;
   }
-  button:active { background: #1d4ed8; }
+  button.sec { background: #64748b; }
+  button:active { opacity: 0.8; }
+  .row { display: flex; gap: 8px; }
+  .row button { flex: 1; }
 </style>
 </head>
 <body>
 
 <div id="info">
-  Нажми кнопку, чтобы показать, где ты 👇
-  <button onclick="findMe()">Найти меня</button>
+  <b>Картамик</b><br>
+  Нажми «Найти меня» или «Маршрут»
+  <div class="row">
+    <button onclick="findMe()">Найти меня</button>
+    <button class="sec" onclick="startRoute()">Маршрут</button>
+  </div>
 </div>
 
 <div id="map"></div>
@@ -46,12 +52,12 @@
   }).addTo(map);
 
   let marker = null;
+  let routeMode = false;
+  let points = [];
+  let routeLine = null;
 
   function findMe() {
-    if (!navigator.geolocation) {
-      alert('Браузер не поддерживает геолокацию');
-      return;
-    }
+    if (!navigator.geolocation) return alert('Нет геолокации');
     navigator.geolocation.getCurrentPosition(onOk, onErr, {
       enableHighAccuracy: true, timeout: 15000, maximumAge: 0
     });
@@ -68,27 +74,83 @@
     let city = 'неизвестно';
     try {
       const url = `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${lat}&lon=${lon}&accept-language=ru`;
-      const r = await fetch(url, { headers: { 'Accept': 'application/json' }});
+      const r = await fetch(url);
       const d = await r.json();
       city = d.address.city || d.address.town || d.address.village
           || d.address.county || d.address.state || 'неизвестно';
     } catch(e) {}
 
     document.getElementById('info').innerHTML =
-      `<b>📍 ${city}</b><br>Широта: ${lat.toFixed(5)}<br>Долгота: ${lon.toFixed(5)}<br>` +
-      `<button onclick="findMe()">Обновить</button>`;
+      `<b>📍 ${city}</b><br>Широта: ${lat.toFixed(5)}<br>Долгота: ${lon.toFixed(5)}` +
+      `<div class="row">
+        <button onclick="findMe()">Обновить</button>
+        <button class="sec" onclick="startRoute()">Маршрут</button>
+      </div>`;
   }
 
-  function onErr(e) {
+  function onErr() {
     document.getElementById('info').innerHTML =
-      'Не получилось определить место 😔<br>Проверь разрешение геолокации.' +
-      `<button onclick="findMe()">Попробовать снова</button>`;
+      'Не получилось определить место 😔' +
+      `<div class="row">
+        <button onclick="findMe()">Повторить</button>
+        <button class="sec" onclick="startRoute()">Маршрут</button>
+      </div>`;
   }
 
-  if ('serviceWorker' in navigator) {
-    window.addEventListener('load', () => {
-      navigator.serviceWorker.register('sw.js').catch(()=>{});
-    });
+  function startRoute() {
+    routeMode = true;
+    points = [];
+    if (routeLine) { routeLine.remove(); routeLine = null; }
+    document.getElementById('info').innerHTML =
+      '<b>Маршрут</b><br>Нажми на карту точку А, потом точку Б' +
+      '<div class="row"><button class="sec" onclick="cancelRoute()">Отмена</button></div>';
+  }
+
+  function cancelRoute() {
+    routeMode = false;
+    points = [];
+    if (routeLine) { routeLine.remove(); routeLine = null; }
+    document.getElementById('info').innerHTML =
+      '<b>Картамик</b><br>Нажми «Найти меня» или «Маршрут»' +
+      '<div class="row"><button onclick="findMe()">Найти меня</button>' +
+      '<button class="sec" onclick="startRoute()">Маршрут</button></div>';
+  }
+
+  map.on('click', async (e) => {
+    if (!routeMode) return;
+    const lat = e.latlng.lat, lon = e.latlng.lng;
+    points.push([lat, lon]);
+    L.circleMarker([lat, lon], { radius: 6, color: '#2563eb', fillOpacity: 1 }).addTo(map);
+
+    if (points.length === 2) {
+      routeMode = false;
+      await buildRoute(points[0], points[1]);
+    }
+  });
+
+  async function buildRoute(a, b) {
+    document.getElementById('info').innerHTML = '<b>Маршрут</b><br>Строю...';
+    try {
+      const url = `https://router.project-osrm.org/route/v1/driving/${a[1]},${a[0]};${b[1]},${b[0]}?overview=full&geometries=geojson`;
+      const r = await fetch(url);
+      const d = await r.json();
+      const route = d.routes[0];
+      const coords = route.geometry.coordinates.map(c => [c[1], c[0]]);
+
+      if (routeLine) routeLine.remove();
+      routeLine = L.polyline(coords, { color: '#2563eb', weight: 5 }).addTo(map);
+      map.fitBounds(routeLine.getBounds());
+
+      const km = (route.distance / 1000).toFixed(1);
+      const min = Math.round(route.duration / 60);
+      document.getElementById('info').innerHTML =
+        `<b>Маршрут готов 🚗</b><br>Расстояние: ${km} км<br>Время: ${min} мин` +
+        `<div class="row"><button onclick="cancelRoute()">Новый маршрут</button></div>`;
+    } catch(e) {
+      document.getElementById('info').innerHTML =
+        'Не удалось построить маршрут 😔<br>' +
+        `<div class="row"><button onclick="cancelRoute()">Назад</button></div>`;
+    }
   }
 </script>
 </body>
